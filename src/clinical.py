@@ -1994,6 +1994,56 @@ def make_optipanc_dashboard_html_patient(
 # ---------------------------
 
 
+def build_patient_level_table(
+    merged: pd.DataFrame,
+    id_col: str = "ID",
+    image_vars: List[str] = DEFAULT_IMAGE_VARS,
+) -> pd.DataFrame:
+    """
+    Collapse the core-level clinical × image table to one row per patient.
+
+    - Image-derived variables: mean over all the patient's cores (blank cores
+      skipped). Heterogeneity_local/global are already ordinal ranks
+      (Low=0 … VeryHigh=3) at this point, so their mean is a mean rank.
+    - Clinical columns: constant within a patient, first non-null value kept.
+    - TMA / Core / Patient: all distinct values joined with "; ", so the cores
+      behind each row stay traceable.
+    - n_cores: number of cores averaged.
+
+    Parameters
+    ----------
+    merged : pandas.DataFrame
+        Core-level merged table (output of the clinical × image left join).
+    id_col : str, optional
+        Patient identifier column.
+    image_vars : list of str, optional
+        Image-derived columns to average.
+
+    Returns
+    -------
+    pandas.DataFrame
+        One row per patient, columns in the same order as `merged`, with
+        `n_cores` right after `id_col`.
+    """
+    img = [c for c in image_vars if c in merged.columns]
+    trace = [c for c in ("TMA", "Core", "Patient") if c in merged.columns and c != id_col]
+    clin = [c for c in merged.columns if c not in img + trace + [id_col]]
+
+    g = merged.groupby(id_col, sort=True)
+    parts = [
+        g.size().rename("n_cores"),
+        g[img].agg(lambda s: pd.to_numeric(s, errors="coerce").mean()),
+        g[clin].first(),
+    ]
+    for c in trace:
+        parts.append(g[c].agg(
+            lambda s: "; ".join(dict.fromkeys(s.dropna().astype(str)))
+        ).rename(c))
+    out = pd.concat(parts, axis=1).reset_index()
+    order = [id_col, "n_cores"] + [c for c in merged.columns if c != id_col]
+    return out[order]
+
+
 def run_clinical_multivariate_exploration(
     validation_results: pd.DataFrame,
     clinical_path: str,
@@ -2087,6 +2137,14 @@ def run_clinical_multivariate_exploration(
         columns=[c for c in ("NHC", "Date of Birth") if c in merged.columns]
     ).to_csv(os.path.join(outdir, "clinical_image_merged.csv"), index=False)
 
+    # Same table at patient level (one row per patient, image vars averaged)
+    patient_level = build_patient_level_table(merged, id_col=id_col, image_vars=image_vars)
+    patient_level.drop(
+        columns=[c for c in ("NHC", "Date of Birth") if c in patient_level.columns]
+    ).to_csv(os.path.join(outdir, "clinical_image_patient_level.csv"), index=False)
+    print(f"Patient-level table: {len(patient_level)} patients "
+          f"(from {len(merged)} cores) → {outdir}/clinical_image_patient_level.csv")
+
     # 8) EDA
     run_eda(merged)
 
@@ -2151,4 +2209,5 @@ def run_clinical_multivariate_exploration(
         "clinical_clean": clin_clean,
         "validation_prepared": val_prep,
         "merged": merged,
+        "patient_level": patient_level,
     }

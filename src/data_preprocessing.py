@@ -979,7 +979,7 @@ def run_model_pathologist_validation(
     out_name: str = "model_pathologist_validation.xlsx",
     model_csv_globs: Optional[list] = None,
     tma_aliases: Optional[dict] = None,
-) -> None:
+) -> pd.DataFrame:
     """
     Compare model output against manual pathologist annotations.
 
@@ -1007,6 +1007,9 @@ def run_model_pathologist_validation(
 
     Results are printed to console and saved as an XLSX to outdir.
 
+    Pathologist labels are read as they are in the Excel: the same
+    pathologist must carry the same "PathologistN" label in every round.
+
     Args:
         excel_path: Path to the pathologist-vs-model comparison spreadsheet.
             Fill "GATA6%-model" and "CK17%-model" with the model outputs
@@ -1019,6 +1022,9 @@ def run_model_pathologist_validation(
             they are out of date. Results are always computed from the Excel.
         tma_aliases: Maps TMA names used in the Excel to pipeline TMA names
             (e.g. {"H12O-OPT1": "H12O-OPT12"}), only for that check.
+
+    Returns:
+        The annotated comparison table (the "Raw data" sheet).
     """
     val_df = pd.read_excel(excel_path)
     markers = ["GATA6", "CK17"]
@@ -1134,3 +1140,117 @@ def run_model_pathologist_validation(
             writer, sheet_name="Excluded", index=False)
         val_df.to_excel(writer, sheet_name="Raw data", index=False)
     print(f"\n  Results saved → {out_path}")
+    return val_df
+
+
+def plot_model_pathologist_agreement(
+    rounds: list,
+    outpath: str,
+    markers: tuple = ("GATA6", "CK17"),
+    dpi: int = 300,
+) -> None:
+    """Per-core agreement plot: workflow vs each pathologist, one row per round.
+
+    Layout: rows = scoring rounds, columns = markers. Within each panel the
+    cores are sorted by the workflow % (x = rank), so the workflow forms a
+    rising line and each pathologist is a set of dots around it. Every
+    x tick is labelled "TMA · core" (as written in the round's Excel) so a
+    discordant core can be found back in the images; the figure is widened
+    with the number of cores so these labels never overlap. A thin
+    vertical segment joins every pathologist dot to the workflow value of
+    the same core, so its length is the per-core error. Pearson r, MAE and
+    n of each pathologist vs the workflow are written in the panel. Cores
+    without a workflow value are dropped; a pathologist's blank cells are
+    simply not drawn (same pairwise exclusion as the metrics).
+
+    Args:
+        rounds: List of (title, val_df) tuples, val_df being the table
+            returned by run_model_pathologist_validation (columns
+            "<M>%-model" and "<M>%-PathologistN").
+        outpath: Base path without extension; .png and .svg are written.
+        markers: Marker columns to plot.
+        dpi: PNG resolution.
+    """
+    # Wong (2011) colorblind-safe, fixed per pathologist (never by rank), as in
+    # the staining reproducibility plot.
+    path_colors = {"Pathologist1": "#0072B2", "Pathologist2": "#E69F00"}
+    model_color = "#333333"
+
+    n_rows, n_cols = len(rounds), len(markers)
+    # Width grows with the largest round so one rotated label fits per core
+    # (0.12 in per core at 6 pt); extra height per row holds those labels.
+    max_cores = max(len(df) for _, df in rounds)
+    panel_w = max(6.5, 0.12 * max_cores + 1.0)
+    row_h = 5.2
+    fig, axes = plt.subplots(n_rows, n_cols, figsize=(panel_w * n_cols, row_h * n_rows),
+                             squeeze=False, sharey=True)
+
+    for i, (title, df) in enumerate(rounds):
+        for j, mk in enumerate(markers):
+            ax = axes[i][j]
+            model_col = f"{mk}%-model"
+            paths = sorted(
+                {m.group(1) for c in df.columns
+                 if (m := re.fullmatch(rf"{mk}%-(Pathologist\d+)", str(c))) and df[c].notna().any()},
+                key=lambda p: int(p.replace("Pathologist", "")),
+            )
+            d = df[df[model_col].notna()].sort_values(model_col, kind="stable").reset_index(drop=True)
+            x = np.arange(1, len(d) + 1)
+            # Small horizontal offset so two pathologists on the same core
+            # don't hide each other's segment.
+            offsets = {p: (k - (len(paths) - 1) / 2) * 0.18 for k, p in enumerate(paths)}
+
+            stats = []
+            for p in paths:
+                y = d[f"{mk}%-{p}"]
+                ok = y.notna()
+                xp = x[ok.values] + offsets[p]
+                color = path_colors.get(p, "#009E73")
+                ax.vlines(xp, d.loc[ok, model_col], y[ok], color=color, alpha=0.45, lw=1)
+                ax.scatter(xp, y[ok], s=22, color=color, edgecolor="white", linewidth=0.6,
+                           zorder=3, label=p.replace("Pathologist", "Pathologist "))
+                r = d.loc[ok, model_col].corr(y[ok])
+                mae = (d.loc[ok, model_col] - y[ok]).abs().mean()
+                stats.append(f"{p.replace('Pathologist', 'P')}: r = {r:.2f}, MAE = {mae:.1f} pp (n = {int(ok.sum())})")
+
+            ax.plot(x, d[model_col], color=model_color, lw=1.8, zorder=4, label="Workflow")
+            ax.scatter(x, d[model_col], s=10, color=model_color, zorder=5)
+
+            ax.text(0.02, 0.97, "\n".join(stats), transform=ax.transAxes, va="top", ha="left",
+                    fontsize=8, color="#222222",
+                    bbox=dict(boxstyle="round,pad=0.3", fc="white", ec="#cccccc", alpha=0.9))
+            ax.set_xlim(0.3, len(d) + 0.7)
+            # Headroom above 100 % holds the stats box so it never covers data.
+            ax.set_ylim(-3, 100 + 9 * len(stats) + 6)
+            ax.set_yticks(range(0, 101, 20))
+            ax.grid(axis="y", color="#e6e6e6", lw=0.6)
+            ax.set_axisbelow(True)
+            for s in ("top", "right"):
+                ax.spines[s].set_visible(False)
+            ax.set_xticks(x)
+            ax.set_xticklabels(
+                [f"{t} · {c}" for t, c in zip(d["TMA"].astype(str), d["Core"].astype(str))],
+                rotation=90, fontsize=6,
+            )
+            ax.tick_params(axis="x", length=2, pad=2)
+            ax.set_title(f"{title} — {mk}", fontsize=10, loc="left")
+            if j == 0:
+                ax.set_ylabel("% positive cells")
+            if i == n_rows - 1:
+                ax.set_xlabel("Core (TMA · core), sorted by workflow %")
+
+    # One shared legend with every series present in any panel.
+    labels = {}
+    for ax in axes.flat:
+        for h, l in zip(*ax.get_legend_handles_labels()):
+            labels.setdefault(l, h)
+    order = sorted(labels, key=lambda l: (l != "Workflow", l))
+    fig.legend([labels[l] for l in order], order, loc="upper center", ncol=len(order),
+               frameon=False, fontsize=9, bbox_to_anchor=(0.5, 1.0))
+    fig.tight_layout(rect=(0, 0, 1, 1 - 0.45 / fig.get_figheight()))
+
+    os.makedirs(os.path.dirname(outpath) or ".", exist_ok=True)
+    fig.savefig(f"{outpath}.png", dpi=dpi, bbox_inches="tight")
+    fig.savefig(f"{outpath}.svg", bbox_inches="tight")
+    plt.close(fig)
+    print(f"  Agreement plot saved → {outpath}.png / .svg")

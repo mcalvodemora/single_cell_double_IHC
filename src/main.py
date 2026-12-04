@@ -21,7 +21,7 @@ import os
 import re
 import json
 import pandas as pd
-from data_preprocessing import load_data_if_exists, drop_cores_with_all_nan_patients, validation_calculations, export_cells_per_core_in_raw_order, run_model_pathologist_validation
+from data_preprocessing import load_data_if_exists, drop_cores_with_all_nan_patients, validation_calculations, export_cells_per_core_in_raw_order, run_model_pathologist_validation, plot_model_pathologist_agreement
 from plot_static import (
     plot_intensity_kde_by_staining_group,
     plot_violin,
@@ -99,10 +99,10 @@ CLINICAL_EXCEL_PATH = "data/raw/Clinical_data/OptiPanc Base DEF 09042026_sindupl
 EXCLUDED_ROSTER_PATH = "internal_documentation/OPTIPANC_ExcludedPatients.xlsx"
 CLEAN_ROSTER_PATH = "internal_documentation/Patient_TMA_Core_Clean.xlsx"
 PATHOLOGIST_VALIDATION_PATH = "internal_documentation/Validation_comparation_5groups_trial.xlsx"
-# Round 2: Pathologist1 alone, H12O-OPT11/OPT15 (control-TMA replicates,
+# Round 2: Pathologist2 alone, H12O-OPT11/OPT15 (control-TMA replicates,
 # staining batches 1/5) + HUPH-OPT24. Negatives entered as 0; "±" staining
 # (intensity < 1+) entered as 0 (H12O-OPT11 10,C CK17).
-PATHOLOGIST_VALIDATION_ROUND2_PATH = "internal_documentation/Validation_pathologist1_set2.xlsx"
+PATHOLOGIST_VALIDATION_ROUND2_PATH = "internal_documentation/Validation_pathologist2_set2.xlsx"
 
 # Reproducibility inputs (complete-cohort only for scanning/staining; both
 # cohorts for the control-TMA workflow check further down).
@@ -596,7 +596,7 @@ cross_reference_workflow_heterogeneity(
 ## Inter-observer agreement: pathologist vs model classification on the
 ## patients already scored in PATHOLOGIST_VALIDATION_PATH (round 1, two
 ## pathologists) and PATHOLOGIST_VALIDATION_ROUND2_PATH (round 2,
-## Pathologist1 only). Each round is reported separately. Complete-cohort
+## Pathologist2 only). Each round is reported separately. Complete-cohort
 ## only (not part of the clean-cohort publication pipeline). Runs after
 ## workflow reproducibility so the "-model" columns of both Excels can be
 ## checked against this run's CSVs (control-TMA replicates live there).
@@ -605,7 +605,7 @@ if COHORT == "complete":
         f"{OUTPUT_ROOT}/csv/*/*_validation.csv",
         f"{OUTPUT_ROOT}/reproducibility/workflow/validation/*/*_validation.csv",
     ]
-    run_model_pathologist_validation(
+    val_round1 = run_model_pathologist_validation(
         excel_path=PATHOLOGIST_VALIDATION_PATH,
         outdir=f"{OUTPUT_ROOT}/validation",
         model_csv_globs=model_csv_globs,
@@ -617,11 +617,19 @@ if COHORT == "complete":
             "HULP-OPT2": "HULP-OPT21", "HULP-OPT3": "HULP-OPT31",
         },
     )
-    run_model_pathologist_validation(
+    val_round2 = run_model_pathologist_validation(
         excel_path=PATHOLOGIST_VALIDATION_ROUND2_PATH,
         outdir=f"{OUTPUT_ROOT}/validation",
         out_name="model_pathologist_validation_round2.xlsx",
         model_csv_globs=model_csv_globs,
+    )
+    # Per-core agreement figure: rows = round, columns = marker.
+    plot_model_pathologist_agreement(
+        rounds=[
+            (f"Round 1 ({len(val_round1)} cores)", val_round1),
+            (f"Round 2 ({len(val_round2)} cores)", val_round2),
+        ],
+        outpath=f"{OUTPUT_ROOT}/validation/model_pathologist_agreement_per_core",
     )
 
 ## Bias assessment: excluded vs included patients
