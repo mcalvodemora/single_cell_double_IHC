@@ -609,9 +609,12 @@ if COHORT == "complete":
         excel_path=PATHOLOGIST_VALIDATION_PATH,
         outdir=f"{OUTPUT_ROOT}/validation",
         model_csv_globs=model_csv_globs,
-        # Round-1 Excel uses the pre-batch TMA names.
+        # Round-1 Excel uses the pre-batch TMA names. Round 1 was scored on
+        # the staining-batch-1 sections, so H12O-OPT1 is the batch-1 control-
+        # TMA replicate (H12O-OPT11, workflow-reproducibility CSVs), not the
+        # batch-2 cohort TMA H12O-OPT12.
         tma_aliases={
-            "H12O-OPT1": "H12O-OPT12", "H12O-OPT2": "H12O-OPT21",
+            "H12O-OPT1": "H12O-OPT11", "H12O-OPT2": "H12O-OPT21",
             "HPRIN-OPT1": "HPRIN-OPT11", "HRYC-OPTIPANC": "HRYC-OPT11",
             "HUIS-OPT1": "HUIS-OPT11", "HULP-OPT1": "HULP-OPT11",
             "HULP-OPT2": "HULP-OPT21", "HULP-OPT3": "HULP-OPT31",
