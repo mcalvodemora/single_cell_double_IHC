@@ -57,6 +57,12 @@ HETEROGENEITY_ORDER = ["Low", "Medium", "High", "VeryHigh"]
 
 META_COLS = ["TMA", "Core", "Patient", "ID", "NHC"]
 
+# Number of segmented tumour cells the core's metrics are computed from. Carried
+# into the clinical tables as context (not an image-derived variable): it is
+# not plotted, not used for the missing-material check, and summed (not
+# averaged) when collapsing to patient level.
+CELL_COUNT_COL = "N cells"
+
 # ---------------------------
 # Clinical typing lists (kept as provided; do not rename)
 # ---------------------------
@@ -547,8 +553,12 @@ def prepare_validation_results_for_clinical(
             continue
         df[c] = _coerce_numeric(df[c])
 
-    # Keep only meta columns that exist + image vars (prevents duplicating clinical cols in merge)
-    keep_cols = [c for c in META_COLS if c in df.columns] + image_vars
+    # Keep only meta columns that exist + cell count + image vars (prevents duplicating clinical cols in merge)
+    keep_cols = [c for c in META_COLS if c in df.columns]
+    if CELL_COUNT_COL in df.columns:
+        df[CELL_COUNT_COL] = pd.to_numeric(df[CELL_COUNT_COL], errors="coerce").astype("Int64")
+        keep_cols.append(CELL_COUNT_COL)
+    keep_cols += image_vars
     keep_cols = list(dict.fromkeys(keep_cols))  # Preserve order, avoid duplicates
     return df[keep_cols].copy()
 
@@ -2027,7 +2037,8 @@ def build_patient_level_table(
     """
     img = [c for c in image_vars if c in merged.columns]
     trace = [c for c in ("TMA", "Core", "Patient") if c in merged.columns and c != id_col]
-    clin = [c for c in merged.columns if c not in img + trace + [id_col]]
+    ncell = [CELL_COUNT_COL] if CELL_COUNT_COL in merged.columns else []
+    clin = [c for c in merged.columns if c not in img + trace + ncell + [id_col]]
 
     g = merged.groupby(id_col, sort=True)
     parts = [
@@ -2035,6 +2046,9 @@ def build_patient_level_table(
         g[img].agg(lambda s: pd.to_numeric(s, errors="coerce").mean()),
         g[clin].first(),
     ]
+    if ncell:
+        # Total cells over all the patient's cores
+        parts.append(g[CELL_COUNT_COL].sum())
     for c in trace:
         parts.append(g[c].agg(
             lambda s: "; ".join(dict.fromkeys(s.dropna().astype(str)))
@@ -2133,9 +2147,19 @@ def run_clinical_multivariate_exploration(
             merged[c] = merged[c].astype("string").str.strip()
 
     # Save merged table (never persist patient-identifying fields to output/)
-    merged.drop(
+    merged_out = merged.drop(
         columns=[c for c in ("NHC", "Date of Birth") if c in merged.columns]
-    ).to_csv(os.path.join(outdir, "clinical_image_merged.csv"), index=False)
+    )
+    merged_out.to_csv(os.path.join(outdir, "clinical_image_merged.csv"), index=False)
+    # Same table as Excel: numbers are stored as numbers (Excel shows them with
+    # the reader's locale decimal separator) and dates as real dates.
+    with pd.ExcelWriter(
+        os.path.join(outdir, "clinical_image_merged.xlsx"),
+        engine="openpyxl",
+        date_format="DD/MM/YYYY",
+        datetime_format="DD/MM/YYYY",
+    ) as writer:
+        merged_out.to_excel(writer, index=False, sheet_name="data")
 
     # Same table at patient level (one row per patient, image vars averaged)
     patient_level = build_patient_level_table(merged, id_col=id_col, image_vars=image_vars)

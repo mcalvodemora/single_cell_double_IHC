@@ -749,6 +749,7 @@ def validation_calculations(df, output_dir, thresholds, group_col="Staining"):
                     "ID": codigo_hospital,
                     "Staining Date": first_row.get("Staining Date", np.nan),
                     "Scan Date": first_row.get("Scan Date", np.nan),
+                    "N cells": int(total_cells),
                     "% positive cell GATA6": pct_dab,
                     "% positive cell CK17": pct_ck17,
                     "Intensity based on H-score GATA6 (max 1+,2+,3+)": max_dab,
