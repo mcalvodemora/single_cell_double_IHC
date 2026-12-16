@@ -47,6 +47,12 @@ DEFAULT_IMAGE_VARS = [
     "% GATA6-CK17-",
     "H-Score GATA6",
     "H-Score CK17",
+    "% 1+ GATA6",
+    "% 2+ GATA6",
+    "% 3+ GATA6",
+    "% 1+ CK17",
+    "% 2+ CK17",
+    "% 3+ CK17",
     "Covariance area",
     "Spatial variance",
     "Heterogeneity_local",
@@ -2058,6 +2064,48 @@ def build_patient_level_table(
     return out[order]
 
 
+def write_excel_for_clinicians(df: pd.DataFrame, path: str) -> None:
+    """
+    Save a table as a one-sheet .xlsx that opens cleanly in any Excel locale.
+
+    - Numbers are stored as numbers, so Excel shows them with the reader's
+      own decimal separator (comma in a Spanish Excel).
+    - Coded categorical columns kept as text by clean_clinical_data ("1", "2")
+      are written back as numbers cell by cell; free-text entries in the same
+      column (e.g. "RECHAZA EL TRATAMIENTO", "1Y2") stay text. META_COLS (ID,
+      TMA, Core, ...) are never converted.
+    - Dates are stored as real dates and displayed as DD/MM/YYYY.
+
+    Parameters
+    ----------
+    df : pandas.DataFrame
+        Table to save (not modified).
+    path : str
+        Output .xlsx path.
+    """
+    out = df.copy()
+    for c in out.columns:
+        if c in META_COLS or not (
+            pd.api.types.is_object_dtype(out[c]) or pd.api.types.is_string_dtype(out[c])
+        ):
+            continue
+        num = pd.to_numeric(out[c], errors="coerce")
+        is_num = num.notna()
+        if is_num.any():
+            num = num.map(lambda x: int(x) if pd.notna(x) and float(x).is_integer() else x)
+            out[c] = out[c].astype(object).where(~is_num, num)
+
+    date_cols = [i for i, c in enumerate(out.columns, start=1)
+                 if pd.api.types.is_datetime64_any_dtype(out[c])]
+    with pd.ExcelWriter(path, engine="openpyxl") as writer:
+        out.to_excel(writer, index=False, sheet_name="data")
+        ws = writer.sheets["data"]
+        for j in date_cols:
+            for (cell,) in ws.iter_rows(min_row=2, min_col=j, max_col=j):
+                if cell.value is not None:
+                    cell.number_format = "DD/MM/YYYY"
+
+
 def run_clinical_multivariate_exploration(
     validation_results: pd.DataFrame,
     clinical_path: str,
@@ -2151,15 +2199,7 @@ def run_clinical_multivariate_exploration(
         columns=[c for c in ("NHC", "Date of Birth") if c in merged.columns]
     )
     merged_out.to_csv(os.path.join(outdir, "clinical_image_merged.csv"), index=False)
-    # Same table as Excel: numbers are stored as numbers (Excel shows them with
-    # the reader's locale decimal separator) and dates as real dates.
-    with pd.ExcelWriter(
-        os.path.join(outdir, "clinical_image_merged.xlsx"),
-        engine="openpyxl",
-        date_format="DD/MM/YYYY",
-        datetime_format="DD/MM/YYYY",
-    ) as writer:
-        merged_out.to_excel(writer, index=False, sheet_name="data")
+    write_excel_for_clinicians(merged_out, os.path.join(outdir, "clinical_image_merged.xlsx"))
 
     # Same table at patient level (one row per patient, image vars averaged)
     patient_level = build_patient_level_table(merged, id_col=id_col, image_vars=image_vars)

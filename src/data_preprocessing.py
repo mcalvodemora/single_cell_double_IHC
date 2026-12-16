@@ -630,6 +630,14 @@ def validation_calculations(df, output_dir, thresholds, group_col="Staining"):
             hscore_dab  = first_row["H-Score DAB"]
             hscore_ck17 = first_row["H-Score CK17"]
 
+            # % of all cells in each positive intensity tier: the H-score is
+            # 1*%1+ + 2*%2+ + 3*%3+, so these give its composition (different
+            # tier mixes can yield the same H-score)
+            def _pct(n):
+                return round(n / total_cells * 100, 4) if total_cells > 0 else 0.0
+            pct_dab_1, pct_dab_2, pct_dab_3 = _pct(count_dab_1), _pct(count_dab_2), _pct(count_dab_3)
+            pct_ck17_1, pct_ck17_2, pct_ck17_3 = _pct(count_ck17_1), _pct(count_ck17_2), _pct(count_ck17_3)
+
             # Population counts: DAB+CK17+, DAB+CK17-, DAB-CK17+, DAB-CK17-
             dab_pos = group["DAB+ (#)"] == 1
             ck17_pos = group["CK17+ (#)"] == 1
@@ -764,6 +772,12 @@ def validation_calculations(df, output_dir, thresholds, group_col="Staining"):
                     "Count CK173+": count_ck17_3,
                     "H-Score GATA6": hscore_dab,
                     "H-Score CK17": hscore_ck17,
+                    "% 1+ GATA6": pct_dab_1,
+                    "% 2+ GATA6": pct_dab_2,
+                    "% 3+ GATA6": pct_dab_3,
+                    "% 1+ CK17": pct_ck17_1,
+                    "% 2+ CK17": pct_ck17_2,
+                    "% 3+ CK17": pct_ck17_3,
                     "Count GATA6+CK17+": count_dab_pos_ck17_pos,
                     "Count GATA6+CK17-": count_dab_pos_ck17_neg,
                     "Count GATA6-CK17+": count_dab_neg_ck17_pos,
